@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Mind Marathon - Online Multiplayer Quiz (Fixed Version)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body{font-family:Arial;background:#020617;color:white;text-align:center;margin:0;}
+h1{background:#0f172a;padding:15px;border-bottom:3px solid cyan;}
+input,button{padding:10px;margin:5px;border-radius:6px;border:none;}
+button{background:cyan;font-weight:bold;cursor:pointer;}
+.hidden{display:none;}
+.option{background:#111827;padding:12px;margin:8px;border:1px solid cyan;border-radius:8px;cursor:pointer;}
+.option:hover{background:cyan;color:black;}
+.panel{padding:10px;border:2px solid cyan;margin:5px;}
+#animeBot{font-size:22px;animation:blink 1s infinite;}
+@keyframes blink{50%{opacity:0.5;}}
+</style>
+</head>
+<body>
+<h1>🧠 Mind Marathon - AI & CSE Symposium</h1>
+
+<!-- AI WELCOME SCREEN -->
+<div id="welcome">
+<h2>🤖 AI Bot: Welcome to Mind Marathon!</h2>
+<div id="animeBot">Initializing Neural Quiz System...</div>
+<button onclick="enterLobby()">Enter Competition</button>
+</div>
+
+<!-- LOBBY -->
+<div id="lobby" class="hidden">
+<h2>🎮 Join Competition</h2>
+<input id="name" placeholder="Name">
+<input id="dept" placeholder="Department">
+<input id="college" placeholder="College">
+<button onclick="joinGame()">Join Game</button>
+<h3>Waiting Players (<span id="count">0</span>/50)</h3>
+<div id="players"></div>
+</div>
+
+<!-- GAME AREA -->
+<div id="game" class="hidden">
+<h2 id="roundTitle"></h2>
+<div id="qno"></div>
+<div id="question" style="font-size:22px;margin:15px;"></div>
+<div id="options"></div>
+<div id="timer"></div>
+</div>
+
+<!-- ADMIN PANEL -->
+<div class="panel">
+<h2>ADMIN PANEL</h2>
+<input id="adminPass" placeholder="Admin Password">
+<button onclick="startRound(1)">Start Round 1</button>
+<button onclick="startRound(2)">Start Round 2</button>
+<button onclick="startRound(3)">Start Round 3</button>
+<button onclick="nextQuestion()">Next Question</button>
+<button onclick="clearPlayers()">Clear Players</button>
+<button onclick="resetGame()">Reset Page</button>
+<h3>🏆 Live Leaderboard</h3>
+<div id="leaderboard"></div>
+</div>
+
+<script type="module">
+// 🔥 Firebase CDN
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getDatabase, ref, set, push, onValue, update, remove } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+// ✅ REPLACE WITH YOUR FIREBASE CONFIG
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_PROJECT.firebaseapp.com",
+  databaseURL: "https://YOUR_PROJECT.firebaseio.com",
+  projectId: "YOUR_PROJECT"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+
+let ADMIN_PASSWORD = "admin123";
+let currentQ = 0;
+let round = 1;
+let timeLeft = 30;
+let timerInterval;
+const MAX_PLAYERS = 50;
+
+// QUESTIONS
+const round1 = [
+ {q:"Time complexity of Merge Sort?",o:["O(n)","O(n log n)","O(n^2)"],a:1},
+ {q:"Which AI model is used in ChatGPT?",o:["CNN","Transformer","RNN"],a:1},
+ {q:"Which DS is used in BFS?",o:["Stack","Queue","Tree"],a:1},
+ {q:"What does GPU optimize?",o:["Storage","Parallel Processing","Networking"],a:1}
+];
+
+const round2 = [
+ {q:"Binary: 1010 + 0101 = ?",o:["1111","1000","1100"],a:0},
+ {q:"AND(1,0) = ?",o:["1","0","-1"],a:1}
+];
+
+const round3 = [
+ {q:"I learn from data and predict unseen. Who am I?",o:["Algorithm","Model","Database"],a:1}
+];
+
+// WELCOME
+window.enterLobby = function(){
+ welcome.classList.add('hidden');
+ lobby.classList.remove('hidden');
+};
+
+// JOIN GAME
+window.joinGame = function(){
+ let n=name.value.trim();
+ let d=dept.value.trim();
+ let c=college.value.trim();
+ if(!n||!d||!c){alert('Fill all details');return;}
+
+ // check count
+ onValue(ref(db,'players'), snap=>{
+  let data=snap.val();
+  let total=data?Object.keys(data).length:0;
+  if(total>=MAX_PLAYERS){alert('Lobby Full');return;}
+
+  let playerRef = push(ref(db,'players'));
+  set(playerRef,{name:n,dept:d,college:c,score:0});
+  alert('Joined Successfully!');
+ },{onlyOnce:true});
+};
+
+// SHOW PLAYERS
+onValue(ref(db,'players'), snap=>{
+ let data=snap.val();
+ players.innerHTML="";
+ let countPlayers=0;
+ for(let k in data){
+  countPlayers++;
+  players.innerHTML+=`<p>👤 ${data[k].name} - ${data[k].dept}</p>`;
+ }
+ document.getElementById('count').innerText=countPlayers;
+});
+
+// ADMIN CHECK
+function checkAdmin(){
+ if(adminPass.value!==ADMIN_PASSWORD){alert('Wrong Admin Password');return false;}
+ return true;
+}
+
+// START ROUND
+window.startRound = function(r){
+ if(!checkAdmin()) return;
+ round=r; currentQ=0;
+ set(ref(db,'game/start'),true);
+ loadQuestion();
+};
+
+onValue(ref(db,'game/start'), snap=>{
+ if(snap.val()){ lobby.classList.add('hidden'); game.classList.remove('hidden'); }
+});
+
+function getQuestions(){ return round==1?round1:round==2?round2:round3; }
+
+function loadQuestion(){
+ let qs=getQuestions();
+ let q=qs[currentQ];
+ if(!q){ question.innerHTML='Round Completed'; return; }
+ roundTitle.innerHTML='🔥 ROUND '+round;
+ qno.innerHTML='Question '+(currentQ+1);
+ question.innerHTML=q.q;
+ options.innerHTML='';
+ q.o.forEach((op,i)=>{
+  let div=document.createElement('div');
+  div.className='option';
+  div.innerHTML=op;
+  div.onclick=()=>answer(i);
+  options.appendChild(div);
+ });
+ startTimer();
+}
+
+function startTimer(){
+ timeLeft=30;
+ clearInterval(timerInterval);
+ timerInterval=setInterval(()=>{
+  timer.innerHTML='⏳ '+timeLeft+' sec';
+  timeLeft--; if(timeLeft<0) clearInterval(timerInterval);
+ },1000);
+}
+
+// ANSWER
+function answer(choice){
+ let qs=getQuestions();
+ let q=qs[currentQ];
+ let points = timeLeft; // speed points
+ if(choice!==q.a) points=-10;
+ let playerName = prompt('Enter your name EXACTLY as registered');
+ if(!playerName) return;
+
+ onValue(ref(db,'players'), snap=>{
+  let data=snap.val();
+  for(let k in data){
+   if(data[k].name===playerName){
+    let newScore=(data[k].score||0)+points;
+    update(ref(db,'players/'+k),{score:newScore});
+    alert(points>0?`Correct +${points} pts`:`Wrong -10 pts`);
+   }
+  }
+ },{onlyOnce:true});
+}
+
+// LEADERBOARD
+onValue(ref(db,'players'), snap=>{
+ let data=snap.val();
+ let arr=[];
+ for(let k in data){arr.push(data[k]);}
+ arr.sort((a,b)=>b.score-a.score);
+ leaderboard.innerHTML='';
+ arr.forEach(p=>leaderboard.innerHTML+=`<p>🏆 ${p.name} - ${p.score} pts</p>`);
+});
+
+// NEXT QUESTION
+window.nextQuestion = function(){ currentQ++; loadQuestion(); };
+
+// CLEAR PLAYERS
+window.clearPlayers = function(){
+ if(!checkAdmin()) return;
+ remove(ref(db,'players'));
+ alert('Players Cleared');
+};
+
+// RESET PAGE
+window.resetGame = function(){ location.reload(); };
+</script>
+</body>
+</html>
